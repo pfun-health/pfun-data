@@ -17,7 +17,7 @@
 | [hatchling](https://hatch.pypa.io/) | Build backend |
 | DuckDB | In-process analytical SQL |
 | PostgreSQL / psycopg2 | Remote relational database |
-| pandas / pyarrow | DataFrame and Parquet I/O |
+| polars | DataFrame and Parquet I/O (the notebooks still use pandas to load PostgreSQL) |
 | pydantic-settings | Environment-based configuration |
 
 ---

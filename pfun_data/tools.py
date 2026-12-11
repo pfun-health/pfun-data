@@ -1,6 +1,6 @@
 import sys
 import json
-import pandas as pd
+import polars as pl
 import zipfile
 import concurrent.futures
 from pathlib import Path
@@ -9,6 +9,29 @@ from typing import Optional
 import logging
 import logging.config
 import datetime
+
+# Cell values read as missing, in addition to empty cells. This is the list
+# pandas.read_csv uses by default, kept so the same cells come out null.
+CSV_NULL_VALUES = [
+    "#N/A",
+    "#N/A N/A",
+    "#NA",
+    "-1.#IND",
+    "-1.#QNAN",
+    "-NaN",
+    "-nan",
+    "1.#IND",
+    "1.#QNAN",
+    "<NA>",
+    "N/A",
+    "NA",
+    "NULL",
+    "NaN",
+    "None",
+    "n/a",
+    "nan",
+    "null",
+]
 
 # Setup log file path using UTC date
 log_dir = Path("logs")
@@ -99,8 +122,10 @@ def _convert_single_csv_to_parquet(
             logging.warning("* Skipping existing file: '%s' !", str(parquet_file))
             return
         logging.info("Creating new database file: '%s'...", str(parquet_file))
-        df = pd.read_csv(csv_file)
-        df.to_parquet(parquet_file)
+        df = pl.read_csv(
+            csv_file, null_values=CSV_NULL_VALUES, infer_schema_length=None
+        )
+        df.write_parquet(parquet_file)
     except KeyboardInterrupt:
         logging.warning("Conversion interrupted by user.")
         sys.exit(0)
