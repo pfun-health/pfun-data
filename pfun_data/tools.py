@@ -133,11 +133,11 @@ class _RecordLines:
 def _without_blank_lines(csv_file: Path) -> io.BytesIO:
     """Return the file's CSV records without its blank lines.
 
-    polars reads an empty or whitespace-only line as a row of nulls, where
-    pandas skipped it. The csv module splits the file into records, so a
-    blank line inside a quoted field stays part of that field, and a literal
-    quote in an unquoted cell (5" monitor) is kept as text. Each record is
-    written back out with standard quoting for polars to read.
+    polars reads a line that is empty or holds only spaces and tabs as a row
+    of nulls, where pandas skipped it. The csv module splits the file into
+    records, so a blank line inside a quoted field stays part of that field,
+    and a literal quote in an unquoted cell (5" monitor) is kept as text.
+    Each record is written back out with standard quoting for polars to read.
     """
     kept = io.BytesIO()
     text = io.TextIOWrapper(kept, encoding="utf-8", newline="")
@@ -145,7 +145,9 @@ def _without_blank_lines(csv_file: Path) -> io.BytesIO:
     with open(csv_file, newline="", encoding="utf-8-sig") as f:
         lines = _RecordLines(f)
         for record in csv.reader(lines):
-            is_blank = not "".join(lines.current).strip()
+            # pandas skips a line holding only spaces and tabs; any other
+            # whitespace (a non-breaking space, say) is a value.
+            is_blank = not "".join(lines.current).strip(" \t\r\n")
             lines.current.clear()
             if not is_blank:
                 writer.writerow(record)
