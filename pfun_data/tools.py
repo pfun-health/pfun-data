@@ -1,3 +1,4 @@
+import io
 import sys
 import json
 import polars as pl
@@ -112,6 +113,25 @@ def extractFromZip(
     logging.info("...done extracting zip.")
 
 
+def _without_blank_lines(csv_file: Path) -> io.BytesIO:
+    """Return the file's contents without its blank lines.
+
+    polars reads an empty or whitespace-only line as a row of nulls, where
+    pandas skipped it. A blank line inside a quoted field is part of that
+    field's text and is kept.
+    """
+    kept = io.BytesIO()
+    in_quotes = False
+    with open(csv_file, "rb") as f:
+        for line in f:
+            if in_quotes or line.strip():
+                kept.write(line)
+            if line.count(b'"') % 2:
+                in_quotes = not in_quotes
+    kept.seek(0)
+    return kept
+
+
 def _convert_single_csv_to_parquet(
     csv_file: Path, parquet_path: Path, skip_existing: bool = True
 ) -> None:
@@ -125,7 +145,9 @@ def _convert_single_csv_to_parquet(
             return
         logging.info("Creating new database file: '%s'...", str(parquet_file))
         df = pl.read_csv(
-            csv_file, null_values=CSV_NULL_VALUES, infer_schema_length=None
+            _without_blank_lines(csv_file),
+            null_values=CSV_NULL_VALUES,
+            infer_schema_length=None,
         )
         df.write_parquet(parquet_file)
     except KeyboardInterrupt:
