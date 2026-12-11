@@ -1,6 +1,8 @@
+import csv
+import io
 import sys
 import json
-import pandas as pd
+import polars as pl
 import zipfile
 import concurrent.futures
 from pathlib import Path
@@ -9,6 +11,31 @@ from typing import Optional
 import logging
 import logging.config
 import datetime
+
+# Cell values read as missing. This is the list pandas.read_csv uses by
+# default, kept so the same cells come out null. The empty string is in it so
+# that a quoted empty cell ("") is missing too, like an unquoted one.
+CSV_NULL_VALUES = [
+    "",
+    "#N/A",
+    "#N/A N/A",
+    "#NA",
+    "-1.#IND",
+    "-1.#QNAN",
+    "-NaN",
+    "-nan",
+    "1.#IND",
+    "1.#QNAN",
+    "<NA>",
+    "N/A",
+    "NA",
+    "NULL",
+    "NaN",
+    "None",
+    "n/a",
+    "nan",
+    "null",
+]
 
 # Setup log file path using UTC date
 log_dir = Path("logs")
@@ -87,6 +114,49 @@ def extractFromZip(
     logging.info("...done extracting zip.")
 
 
+class _RecordLines:
+    """Iterate over a file's lines, keeping the lines of the current record."""
+
+    def __init__(self, lines):
+        self._lines = lines
+        self.current = []
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        line = next(self._lines)
+        self.current.append(line)
+        return line
+
+
+def _without_blank_lines(csv_file: Path) -> io.BytesIO:
+    """Return the file's CSV records without its blank lines.
+
+    polars reads a line that is empty or holds only spaces and tabs as a row
+    of nulls, where pandas skipped it. The csv module splits the file into
+    records, so a blank line inside a quoted field stays part of that field,
+    and a literal quote in an unquoted cell (5" monitor) is kept as text.
+    Each record is written back out with standard quoting for polars to read.
+    """
+    kept = io.BytesIO()
+    text = io.TextIOWrapper(kept, encoding="utf-8", newline="")
+    writer = csv.writer(text, lineterminator="\n")
+    with open(csv_file, newline="", encoding="utf-8-sig") as f:
+        lines = _RecordLines(f)
+        for record in csv.reader(lines):
+            # pandas skips a line holding only spaces and tabs; any other
+            # whitespace (a non-breaking space, say) is a value.
+            is_blank = not "".join(lines.current).strip(" \t\r\n")
+            lines.current.clear()
+            if not is_blank:
+                writer.writerow(record)
+    text.flush()
+    text.detach()
+    kept.seek(0)
+    return kept
+
+
 def _convert_single_csv_to_parquet(
     csv_file: Path, parquet_path: Path, skip_existing: bool = True
 ) -> None:
@@ -99,8 +169,12 @@ def _convert_single_csv_to_parquet(
             logging.warning("* Skipping existing file: '%s' !", str(parquet_file))
             return
         logging.info("Creating new database file: '%s'...", str(parquet_file))
-        df = pd.read_csv(csv_file)
-        df.to_parquet(parquet_file)
+        df = pl.read_csv(
+            _without_blank_lines(csv_file),
+            null_values=CSV_NULL_VALUES,
+            infer_schema_length=None,
+        )
+        df.write_parquet(parquet_file)
     except KeyboardInterrupt:
         logging.warning("Conversion interrupted by user.")
         sys.exit(0)
@@ -132,8 +206,10 @@ def convertCsvToParquet(
         if file.endswith(".csv")
     ]
 
-    # Use a process pool to convert files in parallel
-    with concurrent.futures.ProcessPoolExecutor(max_workers=4) as executor:
+    # Convert files in parallel with threads. polars does its work outside
+    # the Python lock, so threads are enough, and a forked worker process can
+    # hang if the parent process has already used polars.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
         futures = [
             executor.submit(
                 _convert_single_csv_to_parquet,
