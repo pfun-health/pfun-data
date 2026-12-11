@@ -10,9 +10,11 @@ import logging
 import logging.config
 import datetime
 
-# Cell values read as missing, in addition to empty cells. This is the list
-# pandas.read_csv uses by default, kept so the same cells come out null.
+# Cell values read as missing. This is the list pandas.read_csv uses by
+# default, kept so the same cells come out null. The empty string is in it so
+# that a quoted empty cell ("") is missing too, like an unquoted one.
 CSV_NULL_VALUES = [
+    "",
     "#N/A",
     "#N/A N/A",
     "#NA",
@@ -157,8 +159,10 @@ def convertCsvToParquet(
         if file.endswith(".csv")
     ]
 
-    # Use a process pool to convert files in parallel
-    with concurrent.futures.ProcessPoolExecutor(max_workers=4) as executor:
+    # Convert files in parallel with threads. polars does its work outside
+    # the Python lock, so threads are enough, and a forked worker process can
+    # hang if the parent process has already used polars.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
         futures = [
             executor.submit(
                 _convert_single_csv_to_parquet,
