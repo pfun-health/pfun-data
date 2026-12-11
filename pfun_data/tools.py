@@ -1,3 +1,4 @@
+import csv
 import io
 import sys
 import json
@@ -113,21 +114,43 @@ def extractFromZip(
     logging.info("...done extracting zip.")
 
 
+class _RecordLines:
+    """Iterate over a file's lines, keeping the lines of the current record."""
+
+    def __init__(self, lines):
+        self._lines = lines
+        self.current = []
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        line = next(self._lines)
+        self.current.append(line)
+        return line
+
+
 def _without_blank_lines(csv_file: Path) -> io.BytesIO:
-    """Return the file's contents without its blank lines.
+    """Return the file's CSV records without its blank lines.
 
     polars reads an empty or whitespace-only line as a row of nulls, where
-    pandas skipped it. A blank line inside a quoted field is part of that
-    field's text and is kept.
+    pandas skipped it. The csv module splits the file into records, so a
+    blank line inside a quoted field stays part of that field, and a literal
+    quote in an unquoted cell (5" monitor) is kept as text. Each record is
+    written back out with standard quoting for polars to read.
     """
     kept = io.BytesIO()
-    in_quotes = False
-    with open(csv_file, "rb") as f:
-        for line in f:
-            if in_quotes or line.strip():
-                kept.write(line)
-            if line.count(b'"') % 2:
-                in_quotes = not in_quotes
+    text = io.TextIOWrapper(kept, encoding="utf-8", newline="")
+    writer = csv.writer(text, lineterminator="\n")
+    with open(csv_file, newline="", encoding="utf-8-sig") as f:
+        lines = _RecordLines(f)
+        for record in csv.reader(lines):
+            is_blank = not "".join(lines.current).strip()
+            lines.current.clear()
+            if not is_blank:
+                writer.writerow(record)
+    text.flush()
+    text.detach()
     kept.seek(0)
     return kept
 
